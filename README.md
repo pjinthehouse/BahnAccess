@@ -73,21 +73,6 @@ Refusal rate uses unanswerable questions as its denominator. False-refusal rate 
 - [DB InfraGO OpenStation NeTEx](https://github.com/dbinfrago/openstation-docs), published 24 November 2026. [XML download](https://bahnhof.de/daten/netex). The bundled extract contains accessibility fields and record IDs. Equipment counts apply to the selected StopPlace.
 - The core project contains processed records and retains the raw file hashes in `data/`. The source download URLs can rotate. Matching source hashes are required to reproduce the pinned data. Fresh releases may require updating GTFS parent stop IDs and expected trip IDs.
 
-To regenerate the extracts and embeddings with the two pinned raw files, use Python 3.11 or later and NumPy:
-
-```sh
-python3 -m venv .venv
-source .venv/bin/activate
-python -m pip install numpy
-python scripts/extract_timetable.py transit-full.zip data/timetable.json \
-  --first 2026-11-24 --last 2026-12-05 --snapshot 2026-11-21
-python scripts/extract_stations.py openstation.xml data/stations.json
-node scripts/build_embeddings.mjs
-npm test -- --write-report
-```
-
-`npm run build` assembles the Worker at `dist/server/index.js`. The downloadable project builds without a private Sites project identifier.
-
 ## Course references
 
 - [NLP Assignment Catalog](https://i-yam.github.io/nlp_milestones/)
