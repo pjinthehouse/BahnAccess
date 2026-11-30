@@ -1,6 +1,39 @@
-# Germany Accessible Transit RAG
+# BahnAccess v3 · Germany Accessible Transit RAG
 
-BahnAccess answers questions about scheduled direct trains and recorded station accessibility at Würzburg Hbf, Nürnberg Hbf, München Hbf, Regensburg Hbf and Augsburg Hbf. It uses a fixed 24 November–5 December 2026 timetable extract. All travel times use Europe/Berlin.
+BahnAccess is an NLP course prototype for asking questions about scheduled rail journeys and station accessibility. A passenger can type a question in everyday language or use the journey form. The answer brings together the relevant timetable and accessibility records, with clickable citations that show what each source supports.
+
+## Scope and limitations
+
+| Area | What this prototype covers |
+|---|---|
+| **Stations** | Five Bavarian main stations only: Würzburg Hbf, Nürnberg Hbf, München Hbf, Regensburg Hbf, and Augsburg Hbf. You can also ask about a station on its own or compare recorded features at covered stations. |
+| **Journeys** | Direct trains only. The snapshot contains 16 directional station pairs across the full date window. Availability depends on the route, date, and time. Some covered pairs, such as Regensburg → Augsburg, have no direct service in the extract. Transfer and multi-leg planning are outside the project scope. |
+| **Dates and live information** | A fixed timetable snapshot covers **24 November–5 December 2026**, inclusive, using local German time (Europe/Berlin). Live delays, cancellations, platform changes, lift outages, ticket prices, and ticket availability are outside the snapshot. |
+| **Accessibility** | Recorded step-free access, wheelchair access, tactile guidance, and lift inventory. Exact-platform checks depend on both a platform assignment and a matching platform record. This snapshot has some track groups but leaves exact GTFS platform codes blank. Station records alone cannot verify an exact accessible path, boarding on a specific vehicle, or an assistance booking. |
+
+The planner is for exploring the cited snapshot. For an actual journey, verify live travel details and boarding arrangements with [Deutsche Bahn](https://int.bahn.de/en/booking-information/accessible-travel).
+
+## How the RAG pipeline works
+
+Retrieval-augmented generation (RAG) means fetching relevant evidence before composing an answer. BahnAccess uses **deterministic templates** to write responses from the retrieved records. The runtime makes no LLM calls.
+
+```mermaid
+flowchart TD
+    Q["Free-text question or journey form"] --> P["Resolve stations, intent, and journey details"]
+    P -->|Journey| T["GTFS: filter the scheduled direct trips"]
+    P -->|Station-only| N["OpenStation: retrieve records for the named stations"]
+    T -->|If accessibility is requested| N
+    T --> E["Check what the source records support"]
+    N --> E
+    E --> C["Compose the answer and attach citation IDs and excerpts"]
+    C --> A["Answered, partial, or refused"]
+```
+
+1. **Interpret the request.** The text parser resolves common station aliases and typos and extracts the route, date, time, and requested features. The journey form supplies structured fields directly.
+2. **Retrieve the evidence.** A journey query filters the bundled GTFS timetable by directed station pair, date, and time. Accessibility questions search small OpenStation NeTEx passages grouped by station or platform and feature. The BM25 baseline ranks by keyword overlap. The default hybrid mode combines BM25 with cosine similarity over 12-dimensional TF-IDF/SVD embeddings.
+3. **Check the claim and cite its source.** A result must match the requested feature and evidence scope. The answer links scheduled times to the GTFS trip and accessibility claims to a station or platform record and field. Missing or unknown values do not establish availability. Useful context can yield a partial answer. When the requested information is unsupported, the app can refuse and explain the gap.
+
+**Why citations matter.** On the 09:39 ICE 41 from Würzburg to Nürnberg, GTFS gives the scheduled trip but leaves the departure platform blank. OpenStation records step-free access at Würzburg Hbf at station level. The answer cites both records and leaves the specific platform’s accessibility unverified. The two citations let a reader check the train, the station fact, and the exact gap.
 
 ## Install and run locally
 
@@ -28,44 +61,13 @@ The package includes processed data and embeddings. Node.js is the only runtime 
 
 The free-text parser supports common misspellings in station names and supported features. For routes, use “from X to Y”. For inventory questions, give one or more covered station names and the feature to check. ISO dates, day-first dates such as 01.12.2026 and 01/12/2026, day-before-month English dates, today and tomorrow are supported. An invalid explicit date triggers a clarification. Use HH:MM or am/pm and specify “depart after”, “arrive at” or “arrive by” to distinguish departure and arrival constraints. For undated questions outside the active coverage dates, the planner opens the snapshot’s first day and labels that date in the result.
 
-## API
-
-```sh
-curl http://127.0.0.1:4173/ask \
-  --json '{"question":"Can I reach my exact departure platform without stairs on the 09:39 ICE 41 from Wurzbrg to Nurnbrg?","date":"2026-11-24"}'
-```
-
-The structured request format also works:
-
-```sh
-curl http://127.0.0.1:4173/ask \
-  --json '{"origin":"Regensburg","destination":"Nürnberg","date":"2026-11-24","after":"09:30","needs":["step","lifts"]}'
-```
-
-`POST /ask` returns `status`, `answer`, `claims`, `citations`, `journey` and available `options`. Possible statuses are `answered`, `partial` and `refused`. A refused result can still include the identified train as context. Status describes support for the requested claims. For example, a question about the next train and its fare returns the cited timetable and identifies the fare as unavailable. A question asking only whether a train is delayed is refused. The optional `retrieval` field accepts `bm25` or `hybrid`. `includeRetrieval: true` exposes the accessibility retrieval rankings for evaluation. `GET /health` checks the server.
-
-## Retrieval and evidence
-
-- `config/stations.json` records the station displays, aliases, GTFS parent stop IDs, OpenStation StopPlace IDs and map positions used by the extractors and app.
-- The timetable is filtered by station pair, date, operating calendar and time. The five-station snapshot covers 16 directed station pairs. The service searches direct departures.
-- OpenStation records are split by station or platform and accessibility feature. The lexical baseline is BM25. Hybrid retrieval fuses BM25 and cosine similarity over 12-dimensional TF-IDF/SVD embeddings. The free-text branch ranks with the supplied question plus a canonical feature hint. The final citation must match the requested feature and station scope.
-- A local template generator attaches record identifiers and excerpts to the claims. Explicit platform evidence, station-level facts, missing assignments, unknown values and live status are handled separately. The runtime has no LLM calls. Station flags alone cannot establish boarding for a specific vehicle.
-
 ## Run the evaluation
 
 ```sh
 npm test
 ```
 
-The engineering tests check 35 cases in each retrieval mode. They also exercise missing and explicitly unknown fields, route direction, citation values, both new stations and a pair with zero direct journeys in the extract. Free-text regressions cover date formats, arrival-time constraints, unsupported questions, and mixed requests about fares, live status and station equipment. The report includes refusal rate, false-refusal rate, matched labels, citation checks, warm local latency and model-call cost. Run `npm test -- --write-report` to refresh `evaluation/results.json`.
-
-For the course gold evaluation:
-
-1. Copy `evaluation/gold-template.json` to `evaluation/gold.json`. Add questions that mix supported, partially supported and unsupported claims.
-2. Have teammates independently read the pinned source records. Fill in `annotators`, `expected` (`answered`, `partial` or `refused`) and `rationale`. For any expected accessibility evidence add `{ "locator": "<StopPlace or Quay ID>", "field": "<field name>" }` to `evidence`. Use an empty array where appropriate. Freeze the labels before comparing outputs.
-3. Run `npm run evaluate:gold -- evaluation/gold.json`. The harness reports metrics and per-case label disagreements for both retrievers. Evidence recall is computed over the top five accessibility chunks per claim where targets are supplied.
-
-Refusal rate uses unanswerable questions as its denominator. False-refusal rate uses all fully and partially answerable questions. The bundled labels are engineering regressions. The gold template includes candidate wording and blank labels for the team.
+The engineering tests check 35 cases in each retrieval mode. They also exercise missing and explicitly unknown fields, route direction, citation values, both new stations and a pair with zero direct journeys in the extract. Free-text regressions cover date formats, arrival-time constraints, unsupported questions, and mixed requests about fares, live status and station equipment. The report includes refusal rate, false-refusal rate, matched labels, citation checks, warm local latency and model-call cost.
 
 ## Data and reproduction
 
