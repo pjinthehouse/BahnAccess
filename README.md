@@ -1,4 +1,4 @@
-# BahnAccess v3 · Germany Accessible Transit RAG
+# BahnAccess · Germany Accessible Transit RAG
 
 BahnAccess is an NLP course prototype for asking questions about scheduled rail journeys and station accessibility. A passenger can type a question in everyday language or use the journey form. The answer brings together the relevant timetable and accessibility records, with clickable citations that show what each source supports.
 
